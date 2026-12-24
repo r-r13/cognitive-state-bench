@@ -1,0 +1,13 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Secrets and editor files
+.env
+.vscode/
+.idea/
+
+# Mock runs are disposable; official result logs are committed.
+results/mock_*.jsonl

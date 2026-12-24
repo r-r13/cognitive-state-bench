@@ -1,0 +1,2 @@
+# Local development (no GPU). Model dependencies are in requirements-gpu.txt.
+pytest>=8.3

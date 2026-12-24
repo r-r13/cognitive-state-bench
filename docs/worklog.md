@@ -1,0 +1,165 @@
+# Worklog
+
+Newest entry first. The rules for entries are in `CLAUDE.md`.
+
+## 2026-12-24 (second entry): Tasks, runner and model backend
+
+### What changed
+
+- **Tasks:** `src/envs/generate_tasks.py` writes the 500 tasks in `data/tasks/`, 50 per environment for
+  each k. `src/envs/tasks.py` loads them.
+- **Runner:** `src/runner/` plays all six conditions, logs after every task and resumes after a crash.
+- **Models:** `src/models/mock.py` runs offline. `src/models/hf.py` runs Qwen and Llama through
+  transformers, with batching and log-probabilities.
+- **Tests:** added `tests/test_tasks.py`, `tests/test_runner.py` and `tests/test_hf.py`.
+
+### Decisions the user made
+
+The user picked both from options Claude offered. The reasons are the ones given with the options.
+
+| Decision | Why | Rejected alternatives |
+| :--- | :--- | :--- |
+| Temperature 0.7 with fixed seeds in every LLM condition | `best_of_n` then differs from `cot` only in the number of attempts, and verifier retries are less likely to repeat the same move. The cost is noisier single runs | Temperature 0 except in `best_of_n`; deciding after a pilot |
+| `best_of_n` mixes two N values within each group | The average budget matches the verifier's. Rounding N up gave `best_of_n` about 1.8 times the verifier's tokens in the mock run | Rounding up; rounding to nearest, which often gives N=1, the same as `cot` |
+
+### Decisions Claude made while building
+
+These were reported to the user, but not discussed one by one.
+
+| Decision | Why | Rejected alternative |
+| :--- | :--- | :--- |
+| Every Gridworld task has a route that would be shortest without obstacles but hits one | Otherwise many tasks could be solved while ignoring the obstacles | Accepting any world with the right k |
+| All CoT conditions share one first prompt that never mentions a verifier | Any difference then comes from the feedback alone | A separate prompt per condition |
+| Request seeds do not depend on the condition | `cot`, both verifiers and the first `best_of_n` trajectory get the same draws until a move is rejected, so comparisons are less noisy. They must be analysed as pairs | Independent seeds per condition |
+| Any format error is malformed output, including a confidence outside 0-1 | The protocol asks for strict JSON | Repairing or guessing values |
+| A log refuses results made with other settings or another N | Mixed results would be invisible in the averages | Trusting the user to keep runs apart |
+| Turn off the models' published sampling defaults | Qwen's repetition penalty of 1.05 would punish repeating block names and cells. Top-p and top-k would differ by model | Using each model's defaults |
+| Fix the date in Llama's prompt | Its chat template inserts today's date, so prompts would change daily | Leaving the template alone |
+| Each request in a batch has its own random numbers | transformers shares one random stream per batch, so a reply would depend on its neighbours | The built-in sampling |
+| Log action log-probabilities at temperature 1 | This is the model's own confidence, before the sampling temperature changes it | Logging them at 0.7 |
+| Stop if any weights are not on a GPU | A model that does not fit is partly moved to the CPU, which is extremely slow. A first check based on the device map did not work, because the map can be empty | Checking the device map |
+
+### Things to mention in the report
+
+- The 50 Blocksworld tasks at k=2 are only 11 different puzzles with the letters swapped. It is 22 at
+  k=4, and 33, 33 and 29 at k=6, 8 and 10. 4 blocks do not allow many more at k=2.
+- Obstacles force a longer solution in 18, 13, 20, 18 and 22 of the 50 Gridworld tasks at k=2 to 10.
+- `best_of_n` will score close to `cot` whenever the verifier adds few tokens. If the verifier costs
+  less than `cot`, N stays at 1 and `best_of_n` costs more, so report both token counts.
+- Mock scores say nothing about the real models. The mock's error rates are made up.
+
+### Test status
+
+- 211 passed in the project's `.venv` on Python 3.14.2. `tests/test_hf.py` is skipped there, because
+  torch is not installed.
+- 15 passed in `tests/test_hf.py` on Python 3.13 with torch 2.16.0 (CPU) and transformers 5.27.1, in a
+  temporary environment outside the project. They use tiny random models.
+- Deliberate bugs in scratch copies were caught: four in the runner and four in the backend.
+- A full mock run finished all 500 tasks in all six conditions. In the first full run with mixed N,
+  `best_of_n` cost within 1.3% of `verifier_binary` in every group.
+- **Not tested:** the real models and tokenizers, any GPU, and splitting a model across two GPUs.
+  Python 3.11 was only checked for syntax.
+
+### Open questions
+
+- **Batch size:** does 8 fit on T4 x2 with Qwen, including long verifier conversations?
+- **Speed:** how many GPU hours does the full run need, against about 30 free hours a week?
+- **Reply limits:** 256 tokens for `direct` and 1,024 for the rest are guesses. Changing them later
+  means a new log.
+- **Malformed output:** how often do the real models break the format?
+- **Token budget figure:** the guide plans accuracy against token budget, but `best_of_n` gives one
+  budget per group. A curve needs extra runs at fixed N, such as 1, 2, 4 and 8.
+- **Kaggle files:** still unconfirmed that logs survive the end of a session.
+- **Llama access:** still needs approval on Hugging Face and an `HF_TOKEN` on Kaggle.
+
+Settled since the last entry: temperature.
+
+### Next step
+
+The user commits and pushes, then runs this pilot on Kaggle (GPU T4 x2, internet on) from the repo
+folder:
+
+```
+pip install -r requirements-gpu.txt
+python -m src.runner.run --model qwen --run-name pilot_qwen --limit 2 --batch-size 8 --conditions direct cot verifier_binary
+```
+
+Use `results/pilot_qwen.jsonl` to answer the first four open questions before any official run.
+`src/metrics/` is not started and can be built on the mock log in the meantime.
+
+## 2026-12-24: Setup, environments and tests
+
+### What changed
+
+- Added the project files (`CLAUDE.md`, Git config, requirements, `pytest.ini`), the folders and a
+  local `.venv`.
+- Added `src/envs/blocksworld.py`, `src/envs/gridworld.py` and `tests/test_envs.py`.
+- Corrected the example state in `docs/guide.md`. It had B and C both on A, which is impossible.
+  After `unstack(B, A)`, C is now on the table.
+
+### Decisions from the project brief
+
+| Decision | Why |
+| :--- | :--- |
+| Every LLM condition runs one move at a time | If direct/cot had to guess the whole plan while the verifier went step by step, the comparison would not isolate the verifier's effect |
+| direct/cot continue after an illegal move | Shows whether one early mistake makes later state beliefs drift (error snowballing) |
+| best_of_n matches `verifier_binary`'s token budget | Compares checking at the end with checking at every step, at equal cost |
+| Keep a BFS condition | It is the 100% ceiling. The puzzles are test tracks for state tracking, not problems that need a better solver |
+| Horizon k is the shortest BFS solution, and the model gets exactly k accepted moves | Gives k one exact, checkable meaning |
+| k=10 needs 4-6 blocks, and block count is recorded per task | 3 blocks max out at 8 optimal actions (now covered by a test) |
+| Save after every task and resume by `(task_id, condition, model)` | Kaggle sessions can disconnect |
+| Commit official logs, ignore mock ones | Official logs feed the results and the replay demo; mock logs are disposable |
+
+### Decisions from the spec review
+
+Claude proposed these after reviewing the brief, and the user accepted them all as defaults.
+
+| Decision | Why | Rejected alternative |
+| :--- | :--- | :--- |
+| "Frozen" means an illegal move changes nothing, but later legal moves still apply | Matches the guide's flowchart, and later turns can still be scored | Locking the state for the rest of the task |
+| direct/cot get k turns; verifier conditions get k accepted moves and fail after 4 attempts on one step | direct/cot continue past illegal moves, so they cannot always reach k accepted moves | One rule for all conditions |
+| A rejected move does not advance the Gridworld clock | Time is part of the state, so freezing the state freezes time | Obstacles keep moving during retries |
+| `state` is the world after the action | Matches the guide's example | State before the action |
+| Main Blocksworld tasks use 4 blocks at every k | If block count grew with k, the two effects could not be separated. 4 blocks reach 12 optimal actions, so they cover k=10 | Mixing 3-6 blocks, now a side experiment |
+| State-match and legal-move rate are headline metrics alongside success | One legal detour makes the goal unreachable in k moves, so success also measures planning and may be near zero even at k=2 | Success as the only headline |
+| Verifier success counts accepted moves only; first-attempt legality is separate | The guide's "every single move legal" would fail tasks the verifier rescued | The guide's definition |
+| Score state-match on first attempts, and separate steps after a reveal | `verifier_explanatory` shows the model the true state, which it can copy | Scoring all attempts together |
+| Confidence is the probability that the action is legal and the state is correct | ECE needs a defined event | Leaving it undefined |
+| `best_of_n` runs after `verifier_binary`, with N per model, environment and k | N depends on the measured token budget | One global N |
+| A valid best_of_n trajectory is legal and reaches the goal | Legality alone is not success | Legality only |
+| Malformed output is a failed attempt, logged separately | A formatting failure is not a state-tracking failure | Counting it as an illegal move |
+
+### Implementation choices
+
+- Gridworld states include the agent, obstacle positions and time `t`. The model must track the
+  obstacles too, and `t` sets their next move.
+- The Gridworld solver searches (cell, t mod period). Patrols repeat, so this covers every case.
+- Impossible states raise `ValueError`; bad actions return `False`. The first is a bug in our code,
+  the second is model behaviour to measure.
+- Patrols may pause but not jump, enter walls or share a cell with each other.
+- Solver tests compare against separately written reference models, solved by relaxation. Small
+  Gridworld cases are also checked by trying every action sequence.
+
+### Test status
+
+- 119 passed on Python 3.14.2, and 119 passed on 3.13.
+- Python 3.11 was only checked for syntax, because it is not installed here.
+- Four deliberate bugs in scratch copies (no swap check, both BFS queues turned into stacks, no
+  obstacle timing in the solver) each made at least 3 tests fail.
+
+### Open questions
+
+- **Temperature:** `best_of_n` needs sampling. Which temperature should each condition use?
+- **Kaggle GPU:** reports say the P100 no longer works with Kaggle's PyTorch and may have been
+  retired. Plan for T4 x2, but confirm on Kaggle.
+- **Memory:** Qwen-7B weights take about 14.2 GiB in float16, which barely fits one T4. Splitting
+  across two T4s needs testing.
+- **GPU time:** a rough estimate is 40+ hours for Qwen alone without batching, against about 30 free
+  hours a week. Run a small timing pilot before the full runs.
+- **Kaggle files:** confirm that logs survive the end of a session. Resume depends on it.
+- **Llama access:** the model is gated, so request Hugging Face access early.
+
+### Next step
+
+Write the task generator: 50 tasks per environment for each k in 2, 4, 6, 8, 10, saved in
+`data/tasks/`, with the BFS length checked to be exactly k and the block count recorded. Not started.

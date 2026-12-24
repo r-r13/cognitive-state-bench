@@ -1,0 +1,6 @@
+# Official Kaggle runs only. Kaggle preinstalls torch: check its version and GPU
+# support before upgrading it.
+-r requirements.txt
+torch>=2.6
+transformers==5.27.1
+accelerate==1.16.0

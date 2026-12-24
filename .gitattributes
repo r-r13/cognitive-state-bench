@@ -1,0 +1,6 @@
+# LF everywhere, on both Windows machines and on Kaggle.
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.pdf binary
