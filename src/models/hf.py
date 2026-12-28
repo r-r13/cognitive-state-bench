@@ -3,6 +3,7 @@
 Needs requirements-gpu.txt. Nothing outside this file imports torch or transformers.
 """
 
+import gc
 from pathlib import Path
 
 import torch
@@ -21,6 +22,10 @@ from src.models.base import Generation, Request
 # Llama's chat template puts today's date in the prompt, which would change it from day to
 # day. This is the date the template itself falls back to.
 PROMPT_DATE = "26 Jul 2024"
+
+# Read prompts this many tokens at a time. Read in one go, attention can need memory that grows
+# with the square of the prompt length, and one long conversation filled a T4 in the second pilot.
+PROMPT_CHUNK = 512
 
 
 class HFModel:
@@ -41,6 +46,7 @@ class HFModel:
             do_sample=False,
             eos_token_id=sorted(self._eos_ids),
             pad_token_id=tokenizer.pad_token_id,
+            prefill_chunk_size=PROMPT_CHUNK,
         )
         self.info = {
             "revision": revision,
@@ -72,7 +78,21 @@ class HFModel:
         limits = {(request.temperature, request.max_new_tokens) for request in requests}
         if len(limits) != 1:
             raise ValueError("all requests in a batch need the same temperature and token limit")
-        [(temperature, max_new_tokens)] = limits
+        try:
+            return self._generate_batch(requests)
+        except torch.OutOfMemoryError:
+            if len(requests) == 1:
+                raise
+        # Retry in halves, outside the except block so that the failed attempt's memory is freed.
+        # Each request has its own seed, so its random draws stay the same.
+        gc.collect()
+        torch.cuda.empty_cache()
+        print(f"Out of GPU memory with {len(requests)} conversations; splitting them", flush=True)
+        middle = len(requests) // 2
+        return self.generate(requests[:middle]) + self.generate(requests[middle:])
+
+    def _generate_batch(self, requests: list[Request]) -> list[Generation]:
+        temperature, max_new_tokens = requests[0].temperature, requests[0].max_new_tokens
 
         inputs = self._tokenizer(
             [self.prompt_text(request) for request in requests],

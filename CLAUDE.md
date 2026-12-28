@@ -87,6 +87,8 @@ Reasons are in `docs/worklog.md`.
   penalty of 1.05 would punish repeating block names and cells, and top-p/top-k differ by model.
 - Each request in a batch is sampled with its own seed, so batching does not change the draws. Small
   float16 differences between batch sizes can still change a reply, so keep one batch size per run.
+- Prompts are read 512 tokens at a time, because one long conversation can otherwise fill a T4. A batch
+  that still does not fit is split in half and retried.
 - The date in Llama's chat template is fixed, because the template otherwise inserts today's date.
 - Request seeds do not depend on the condition. `cot`, both verifiers and the first `best_of_n`
   trajectory therefore get the same draws until a move is rejected. Compare them as pairs.

@@ -2,6 +2,77 @@
 
 Newest entry first. The rules for entries are in `CLAUDE.md`.
 
+## 2026-12-28: Second pilot and GPU memory fix
+
+### What changed
+
+- The user ran the second Qwen pilot on Kaggle (`results/pilot_qwen2.jsonl`). It saved 59 of 60 results,
+  then ran out of GPU memory. Only `gridworld_k10_000` in `verifier_binary` is missing.
+- `src/models/hf.py` now reads prompts 512 tokens at a time, and splits a batch in half and retries if
+  it does not fit in GPU memory.
+- Corrected yesterday's entry: no Gridworld `cot` turn skipped its reasoning in the first pilot. The
+  first count (17 of 60) missed JSON spread over several lines.
+
+### Second pilot results
+
+| | First pilot | Second pilot |
+| :--- | :--- | :--- |
+| Blocksworld `cot` turns without reasoning | 54 of 60 | 0 of 60 |
+| Blocksworld turns with an extra `"hand"` field | 26 of 168 | 0 of 162 |
+| `cot` and `verifier_binary` replies at the 1,024-token limit | 3 of 229 | 0 of 211 |
+| Malformed turns | 6 of 349 | 11 of 331 |
+| Confidence of exactly 1 | 345 of 349 | 320 of 331 |
+| Solved: `direct`, `cot`, `verifier_binary` | 1/20, 0/20, 2/20 | 0/20, 1/20, 2/19 |
+
+- The prompt fixes worked. Qwen now follows the protocol, so its low scores reflect the task.
+- 10 of the 11 malformed turns put `confidence` inside `state`. 8 of them are one task, where the model
+  kept copying its own first mistake. This stays malformed, because the protocol asks for strict JSON.
+- The model revision is now logged.
+
+### The crash
+
+Only one conversation was still running, so batch size was not the cause. The failed 3.19 GiB request
+matches an attention table for about 7,800 tokens, which grows with the square of the length. A
+7,360-token conversation needs 2.83 GiB by the same sum, and that one fitted in the first pilot. This is
+inferred from the sizes, not measured on the GPU.
+
+### Decisions
+
+The user left the approach to Claude ("Do what you think is best to move forward").
+
+| Decision | Why | Rejected alternative |
+| :--- | :--- | :--- |
+| Read prompts in chunks of 512 tokens | Removes the squared growth and gives the same replies in tests | A smaller batch size, which cannot help a single conversation; shortening the history, which changes the experiment |
+| Also split a batch that does not fit | Several long conversations can still fill the GPU together. Each request keeps its own seed | A fixed smaller batch size, which slows every run |
+
+### Test status
+
+- 212 passed on Python 3.14.11, with `tests/test_hf.py` skipped because torch is not installed.
+- 21 passed in `tests/test_hf.py` on Python 3.11.9 with torch 2.16.0 (CPU) and transformers 5.27.1.
+- Chunked and unchunked replies also matched in float16 with the memory-hungry attention method forced.
+- **Not tested:** the memory fix on a real GPU, `verifier_explanatory` and `best_of_n` with a real model,
+  and Llama.
+
+### Open questions
+
+- **Memory:** does the fix hold on a T4, including 8 long conversations at once?
+- **Speed:** scaling this pilot up gives very roughly 26 GPU hours for all five LLM conditions with Qwen.
+- **Confidence:** still almost always 1, so calibration will probably rely on log-probabilities.
+- **Token budget figure:** still needs a decision on extra runs at fixed N, such as 1, 2, 4 and 8.
+- **Llama access:** still needs approval on Hugging Face and an `HF_TOKEN` on Kaggle.
+
+### Next step
+
+The user commits and pushes, then runs both commands in a new Kaggle session, from a fresh clone. The
+first finishes the missing task. The second tests 8 long conversations at once:
+
+```
+python -m src.runner.run --model qwen --run-name pilot_qwen2 --limit 2 --batch-size 8 --conditions direct cot verifier_binary
+python -m src.runner.run --model qwen --run-name pilot_qwen3 --limit 8 --batch-size 8 --envs gridworld --horizons 10 --conditions verifier_explanatory
+```
+
+If both finish, the official Qwen run can start. `src/metrics/` is still not started.
+
 ## 2026-12-27: First Kaggle pilot and prompt fixes
 
 ### What changed
@@ -22,8 +93,9 @@ Newest entry first. The rules for entries are in `CLAUDE.md`.
 | `cot` | 0/10 | 0/10 | 1,223 |
 | `verifier_binary` | 1/10 | 1/10 | 1,004 |
 
-- **Skipped reasoning:** 54 of 60 Blocksworld and 17 of 60 Gridworld `cot` turns had no reasoning
-  before the JSON, so Blocksworld `cot` was mostly `direct` under another name.
+- **Skipped reasoning:** 54 of 60 Blocksworld `cot` turns had no reasoning before the JSON, so
+  Blocksworld `cot` was mostly `direct` under another name. No Gridworld turn skipped it (corrected on
+  2026-12-28).
 - **Playing ahead:** some replies contained later steps, and the last JSON object is the one scored.
 - **Extra field:** 26 of 168 Blocksworld turns added a separate `"hand"` field to the state, which can
   never match.

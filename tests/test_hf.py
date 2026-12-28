@@ -25,7 +25,7 @@ from transformers import (  # noqa: E402
 from src.envs.tasks import TASKS_DIR, load_tasks, world_from_task  # noqa: E402
 from src.models import hf  # noqa: E402
 from src.models.base import Request  # noqa: E402
-from src.models.hf import PROMPT_DATE, HFModel, _SeededSampler  # noqa: E402
+from src.models.hf import PROMPT_CHUNK, PROMPT_DATE, HFModel, _SeededSampler  # noqa: E402
 from src.runner.conditions import Settings, action_logprob  # noqa: E402
 from src.runner.log import recover_log  # noqa: E402
 from src.runner.prompts import first_prompt  # noqa: E402
@@ -105,6 +105,54 @@ def test_replies_do_not_depend_on_the_batch(kind):
         assert a.logprobs == pytest.approx(b.logprobs, abs=1e-3)
     assert len({generation.text for generation in batch}) == len(batch)
     assert len({generation.prompt_tokens for generation in batch}) > 1
+
+
+@pytest.mark.parametrize("kind", ["qwen", "llama"])
+def test_reading_the_prompt_in_chunks_changes_nothing(kind):
+    whole, chunked = make_model(kind), make_model(kind)
+    whole._model.generation_config.prefill_chunk_size = None
+    chunked._model.generation_config.prefill_chunk_size = 16
+    lengths = []
+    chunked._model.model.register_forward_pre_hook(
+        lambda module, args, kwargs: lengths.append(kwargs["input_ids"].shape[1]), with_kwargs=True
+    )
+    for a, b in zip(whole.generate(requests()), chunked.generate(requests()), strict=True):
+        assert a.text == b.text
+        assert a.prompt_tokens == b.prompt_tokens
+        assert a.logprobs == pytest.approx(b.logprobs, abs=1e-3)
+    assert max(lengths) == 16
+
+
+def test_long_prompts_are_read_in_chunks_by_default():
+    assert make_model()._model.generation_config.prefill_chunk_size == PROMPT_CHUNK
+
+
+def test_a_batch_that_does_not_fit_is_split(monkeypatch):
+    model = make_model()
+    expected = model.generate(requests())
+    sizes = []
+    generate_batch = model._generate_batch
+
+    def small_gpu(batch):
+        sizes.append(len(batch))
+        if len(batch) > 2:
+            raise torch.OutOfMemoryError("CUDA out of memory")
+        return generate_batch(batch)
+
+    monkeypatch.setattr(model, "_generate_batch", small_gpu)
+    assert [g.text for g in model.generate(requests())] == [g.text for g in expected]
+    assert sizes == [5, 2, 3, 1, 2]
+
+
+def test_one_conversation_that_does_not_fit_stops_the_run(monkeypatch):
+    model = make_model()
+
+    def no_memory(batch):
+        raise torch.OutOfMemoryError("CUDA out of memory")
+
+    monkeypatch.setattr(model, "_generate_batch", no_memory)
+    with pytest.raises(torch.OutOfMemoryError):
+        model.generate(requests())
 
 
 def test_replies_depend_on_the_seed():
