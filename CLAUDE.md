@@ -32,6 +32,7 @@ k = 2, 4, 6, 8, 10.
 
 Run the tests with `.venv\Scripts\python -m pytest`, and the benchmark offline with
 `.venv\Scripts\python -m src.runner.run --model mock` (`--help` lists the filters).
+Print a log's metrics with `.venv\Scripts\python -m src.metrics.report results/<run_name>.jsonl`.
 `tests/test_hf.py` is skipped unless `requirements-gpu.txt` is installed; it runs on a CPU.
 
 On Kaggle, choose GPU T4 x2, turn internet on, and set `HF_TOKEN` for Llama, which is gated:
@@ -114,6 +115,13 @@ Reasons are in `docs/worklog.md`.
 - Score state-match on first attempts. In `verifier_explanatory`, separate steps that come after the
   true state was revealed.
 - Malformed output counts as a failed attempt and is logged separately from illegal moves.
+- H50 is the shortest tested k with success below 50%.
+- Calibration uses first attempts from before any reveal. Correct means a legal move and a correct
+  state. ECE uses 10 equal-width bins, once with the written confidence and once with the action's
+  probability. The action's probability covers only the action, not the state.
+- A verifier task stops when a step fails, so its legal and state-match rates cover only the steps it
+  reached. Do not read them as a fair comparison with `cot`.
+- Compare conditions on shared tasks with McNemar's exact test.
 - `best_of_n` runs after `cot` and `verifier_binary`. For each model, environment and k, take the
   ratio of `verifier_binary` to `cot` output tokens. A ratio of 1.3 gives 30% of the tasks N=2 and the
   rest N=1, so the average budget matches. The seed picks the tasks, regardless of results. N is

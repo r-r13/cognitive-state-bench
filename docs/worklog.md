@@ -2,6 +2,71 @@
 
 Newest entry first. The rules for entries are in `CLAUDE.md`.
 
+## 2026-12-28 (second entry): Pilots finished, memory fix confirmed
+
+### What changed
+
+- The user reran the crashed task on Kaggle. `results/pilot_qwen2.jsonl` now has all 60 results, and the
+  first 59 are unchanged.
+- The user ran a memory test, `results/pilot_qwen3.jsonl`: 8 Gridworld tasks at k=10 in
+  `verifier_explanatory`.
+- Added the metrics code, described in the entry below. No other code changed.
+
+### Results
+
+- **Memory:** the fix works on T4 x2. Two conversations of up to 8,654 tokens ran together, longer than
+  the roughly 7,800 tokens estimated for the single one that crashed. Eight that long at once did not
+  come up.
+- **`verifier_explanatory`** works with the real model: no malformed replies, and the revision is logged.
+- **Second pilot, complete:** `direct` 0/20, `cot` 1/20, `verifier_binary` 2/20.
+- **Third pilot:** 0 of 8 solved. 49% of first attempts were legal. State-match was 25% at step 1 and 0% at
+  every later step before a reveal. After a reveal it was only 3%, so Qwen did not simply copy the true
+  state and carry on correctly.
+
+### Main concern: Qwen is close to the floor
+
+If success and state-match are near zero from the first step, there is little room to show tracking
+getting worse with k, which is the main question. The pilots have 2 to 8 tasks per group, so this is a
+warning and not a finding.
+
+### Recommendation, not yet decided by the user
+
+| Recommendation | Why | Alternative |
+| :--- | :--- | :--- |
+| Start the official Qwen run with k=2 and 4 only, in all conditions | Very roughly 4 to 5 GPU hours. These are the easiest tasks, so they show whether the conditions differ at all. The other horizons can be added to the same log, so nothing is wasted | The full run at once, very roughly 25 to 35 GPU hours |
+
+If k=2 and 4 are also near zero, rethink the design before using more GPU time. Easier tasks, such as
+k=1 or 3 blocks, are one option.
+
+### Test status
+
+- 232 passed on Python 3.14.11, with `tests/test_hf.py` skipped because torch is not installed.
+- 21 passed in `tests/test_hf.py` on Python 3.11.9 with torch (CPU), run before the metrics were added.
+  `src/models/` has not changed since.
+- **Not tested:** `best_of_n` with a real model, and Llama.
+
+### Open questions
+
+- **Floor:** are k=2 and 4 easy enough to separate the conditions?
+- **Confidence:** Qwen's written confidence and its action probabilities are both near 100% in the CoT
+  conditions. Is there another useful signal?
+- **Verifier-adjusted confidence** in the guide's third figure is still undefined.
+- **Token budget figure:** still needs a decision on extra runs at fixed N, such as 1, 2, 4 and 8.
+- **Kaggle files:** not yet confirmed that a background run ("Save & Run All") keeps its log.
+- **Llama access:** still needs approval on Hugging Face and an `HF_TOKEN` on Kaggle.
+
+### Next step
+
+The user commits and pushes, then runs this on Kaggle (GPU T4 x2, internet on) from a fresh clone:
+
+```
+pip install -r requirements-gpu.txt
+python -m src.runner.run --model qwen --horizons 2 4 --batch-size 8
+```
+
+Put `results/qwen.jsonl` in `results/` and check it with
+`.venv\Scripts\python -m src.metrics.report results/qwen.jsonl` before running k=6, 8 and 10.
+
 ## 2026-12-28: Second pilot and GPU memory fix
 
 ### What changed
@@ -71,7 +136,32 @@ python -m src.runner.run --model qwen --run-name pilot_qwen2 --limit 2 --batch-s
 python -m src.runner.run --model qwen --run-name pilot_qwen3 --limit 8 --batch-size 8 --envs gridworld --horizons 10 --conditions verifier_explanatory
 ```
 
-If both finish, the official Qwen run can start. `src/metrics/` is still not started.
+If both finish, the official Qwen run can start.
+
+### Later the same day: metrics
+
+Built while Kaggle ran, at the user's suggestion. `src/metrics/core.py` computes the metrics and
+`src/metrics/report.py` prints them as tables:
+
+```
+.venv\Scripts\python -m src.metrics.report results/pilot_qwen2.jsonl
+```
+
+Claude made these choices while building:
+
+| Decision | Why | Rejected alternative |
+| :--- | :--- | :--- |
+| H50 is the shortest tested k with success below 50% | Follows the guide's definition | Interpolating between horizons |
+| Both ECE figures use the same event, a legal move and a correct state | They can be compared, and it is what the prompt asks for | Scoring the action's probability on legality alone |
+| Compare conditions with McNemar's exact test | They share seeds and tasks, so results come in pairs | Comparing two separate success rates |
+| Show 95% Wilson intervals for success | They work near 0%, where Qwen is | The simple interval, which has zero width at 0% |
+| Refuse logs that repeat a task or differ in settings | Mixed runs would be invisible in the averages | Trusting the user to keep runs apart |
+
+- 232 passed on Python 3.14.11 with the new `tests/test_metrics.py`. Those 20 also passed on 3.11.9.
+- **Warning for the report:** a verifier task stops when a step fails, so its legal and state-match
+  rates cover only the steps it reached. Later steps come from the tasks that went well.
+- **Open:** the guide plans a reliability diagram of "raw vs. verifier-adjusted confidence", but
+  verifier-adjusted confidence is not defined yet. The figures are not started either.
 
 ## 2026-12-27: First Kaggle pilot and prompt fixes
 
