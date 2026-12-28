@@ -107,7 +107,7 @@ def play(
             messages.append({"role": "assistant", "content": generation.text})
             accepted = turn["outcome"] == "accepted"
             if accepted or not has_verifier:
-                messages.append(_user(prompts.next_step(step + 1, k)))
+                messages.append(_user(prompts.next_step(step + 1, k, reasoning)))
                 break
             if condition == "verifier_binary":
                 messages.append(_user(prompts.binary_feedback(step, k)))

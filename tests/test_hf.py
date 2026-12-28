@@ -4,6 +4,7 @@ Skipped unless requirements-gpu.txt is installed. Nothing is downloaded.
 """
 
 import math
+from types import SimpleNamespace
 
 import pytest
 
@@ -22,6 +23,7 @@ from transformers import (  # noqa: E402
 )
 
 from src.envs.tasks import TASKS_DIR, load_tasks, world_from_task  # noqa: E402
+from src.models import hf  # noqa: E402
 from src.models.base import Request  # noqa: E402
 from src.models.hf import PROMPT_DATE, HFModel, _SeededSampler  # noqa: E402
 from src.runner.conditions import Settings, action_logprob  # noqa: E402
@@ -221,6 +223,36 @@ def test_float16_weights_load_and_generate(tmp_path):
     model = HFModel("tiny", network, AutoTokenizer.from_pretrained(tmp_path))
     assert model.info["dtype"] == "float16"
     assert [g.output_tokens for g in model.generate(requests(8))] == [8] * 5
+
+
+def test_loading_pins_and_logs_the_revision(monkeypatch):
+    # Pretends to be on a GPU, which the loader insists on.
+    network = SimpleNamespace(
+        parameters=lambda: [SimpleNamespace(device=SimpleNamespace(type="cuda"))],
+        generation_config=SimpleNamespace(eos_token_id=2),
+        dtype=torch.float16,
+    )
+    network.eval = lambda: network
+    loaded = []
+
+    def fake_load(result):
+        def from_pretrained(name, **options):
+            loaded.append((name, options["revision"]))
+            return result
+
+        return from_pretrained
+
+    class FakeApi:
+        def model_info(self, name):
+            return SimpleNamespace(sha="abc123")
+
+    monkeypatch.setattr(hf, "HfApi", FakeApi)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(hf.AutoTokenizer, "from_pretrained", fake_load(make_tokenizer()))
+    monkeypatch.setattr(hf.AutoModelForCausalLM, "from_pretrained", fake_load(network))
+    model = HFModel.load("some/model")
+    assert loaded == [("some/model", "abc123")] * 2
+    assert model.info["revision"] == "abc123"
 
 
 @pytest.mark.skipif(torch.cuda.is_available(), reason="needs a machine without a GPU")

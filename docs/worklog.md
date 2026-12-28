@@ -2,6 +2,88 @@
 
 Newest entry first. The rules for entries are in `CLAUDE.md`.
 
+## 2026-12-27: First Kaggle pilot and prompt fixes
+
+### What changed
+
+- Set up the second PC. Git there now uses the Windows certificate store
+  (`git config --global http.sslBackend schannel`), because its own certificate list failed for GitHub.
+- The user ran the first Qwen pilot on Kaggle: 20 tasks in `direct`, `cot` and `verifier_binary`. The
+  log is `results/pilot_qwen.jsonl`. It is evidence for the changes below, not an official result.
+- **Prompts:** every CoT turn now asks for reasoning first and one JSON object for the current step
+  only. The Blocksworld rules say how to write a held block.
+- **Revision:** `src/models/hf.py` looks up the model revision before loading and pins to it.
+
+### Pilot results (old prompts)
+
+| Condition | Blocksworld solved | Gridworld solved | Seconds |
+| :--- | :--- | :--- | :--- |
+| `direct` | 1/10 | 0/10 | 157 |
+| `cot` | 0/10 | 0/10 | 1,223 |
+| `verifier_binary` | 1/10 | 1/10 | 1,004 |
+
+- **Skipped reasoning:** 54 of 60 Blocksworld and 17 of 60 Gridworld `cot` turns had no reasoning
+  before the JSON, so Blocksworld `cot` was mostly `direct` under another name.
+- **Playing ahead:** some replies contained later steps, and the last JSON object is the one scored.
+- **Extra field:** 26 of 168 Blocksworld turns added a separate `"hand"` field to the state, which can
+  never match.
+- **Confidence:** exactly 1 in 345 of 349 turns, so verbalized calibration may tell us little.
+- **Retries:** 15 of 58 retries repeated the move that had just been rejected.
+- **Revision:** logged as `null`. The pilot's exact model revision is therefore not recorded.
+- The notebook reported that its kernel died, but all 60 results were saved. The cause is unknown.
+
+### Decisions
+
+The user approved the prompt and revision fixes ("Fix them"), and left the `"hand"` line to Claude
+("Do whatever you think is best"). The reasons are Claude's.
+
+| Decision | Why | Rejected alternative |
+| :--- | :--- | :--- |
+| Repeat the reasoning reminder on every CoT turn, including retries | Without reasoning, `cot` does not test CoT. The aim is to follow the protocol, not to raise scores | Keeping the prompts; reminding only in the first prompt |
+| Same reminder in all CoT conditions, none in `direct` | They still differ only in the feedback after a rejected move | A reminder per condition |
+| Explain `"hand"` in the shared Blocksworld rules | A format mix-up is not a state-tracking error. All conditions, including `direct`, get the line | Accepting the extra field when scoring, which means guessing what the model meant |
+| Look up the revision, then load exactly that one | transformers 5.27.1 did not report it on Kaggle | Reading it from the loaded model |
+| Run a second small pilot under a new name | The runner does not detect changed prompts, so reusing a log would mix old and new ones | Starting the official runs |
+
+### Test status
+
+- 212 passed on Python 3.14.11, with `tests/test_hf.py` skipped because torch is not installed.
+- 16 passed in `tests/test_hf.py` on Python 3.11.9 with torch 2.16.0 (CPU) and transformers 5.27.1, in
+  a temporary environment. The other tests also passed on 3.11, which had only been checked for syntax.
+- A small mock run finished in all six conditions.
+- The revision lookup and the new prompt were checked with the real Qwen tokenizer.
+- **Not tested:** the new prompts and the pinned loading of real weights on a GPU, and Llama.
+
+### Open questions
+
+- **New prompts:** does Qwen now reason on every turn and stop at the current step?
+- **Batch size:** 8 worked on T4 x2 in the pilot. Longer conversations in the full run could still run
+  out of memory.
+- **Speed:** scaling the pilot up gives very roughly 32 GPU hours for all five LLM conditions with Qwen,
+  against about 30 free hours a week. More reasoning will add to that.
+- **Reply limits:** 256 is plenty for `direct` (longest reply 65). 3 of 229 reasoning replies hit
+  1,024, which may rise with the new prompts.
+- **Malformed output:** 6 of 349 turns. Check again with the new prompts.
+- **Confidence:** if it stays at 1, should calibration rely on log-probabilities?
+- **Token budget figure:** still needs a decision on extra runs at fixed N, such as 1, 2, 4 and 8.
+- **Kaggle files:** the log survived the kernel message, but not yet shown to survive the end of a
+  session. Download it before stopping.
+- **Llama access:** still needs approval on Hugging Face and an `HF_TOKEN` on Kaggle.
+
+### Next step
+
+The user commits and pushes, then runs the second pilot in a new Kaggle session (GPU T4 x2, internet
+on), from a fresh clone:
+
+```
+pip install -r requirements-gpu.txt
+python -m src.runner.run --model qwen --run-name pilot_qwen2 --limit 2 --batch-size 8 --conditions direct cot verifier_binary
+```
+
+Download `results/pilot_qwen2.jsonl` before stopping the session. Compare it with the first pilot on
+skipped reasoning, replies at the token limit, extra state fields and GPU time. Do not start official
+runs before that. `src/metrics/` is still not started.
+
 ## 2026-12-24 (second entry): Tasks, runner and model backend
 
 ### What changed

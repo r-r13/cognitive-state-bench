@@ -12,6 +12,7 @@ from src.envs.tasks import TASKS_DIR, load_tasks, world_from_task
 from src.models.base import Generation
 from src.models.mock import MockModel
 from src.runner import run as runner
+from src.runner.prompts import REASONING_REMINDER
 from src.runner.conditions import (
     CONDITIONS,
     Settings,
@@ -167,6 +168,12 @@ def test_prompts_differ_only_in_reasoning(task):
         assert "without_obstacles" not in prompt
 
 
+def test_every_condition_explains_how_to_write_a_held_block():
+    for condition in ("direct", *COT_CONDITIONS):
+        prompt = next(play(BLOCKS[0], condition, "m", Settings())).messages[0]["content"]
+        assert 'If you hold X, write "X": "hand" inside "on". Do not add any other field' in prompt
+
+
 def test_every_request_uses_temperature_07():
     for condition in ("direct", *COT_CONDITIONS):
         _, requests = play_script(condition, [GOOD_1, GOOD_2])
@@ -185,7 +192,11 @@ def test_perfect_play_succeeds(condition):
     assert all(t["state_match"] and not t["state_revealed"] for t in log["turns"])
     assert requests[1].messages[1:] == (
         {"role": "assistant", "content": GOOD_1},
-        {"role": "user", "content": "Give step 2 of 2."},
+        {
+            "role": "user",
+            "content": "Give step 2 of 2."
+            + ("" if condition == "direct" else f" {REASONING_REMINDER}"),
+        },
     )
 
 
@@ -201,7 +212,8 @@ def test_without_a_verifier_play_continues_silently(condition, bad, outcome):
     # The failed move changed nothing, and the next legal one still applied.
     assert [t["true_state"] for t in log["turns"]] == [START, HOLDING]
     # The model is not told that anything went wrong.
-    assert requests[1].messages[-1]["content"] == "Give step 2 of 2."
+    reminder = "" if condition == "direct" else f" {REASONING_REMINDER}"
+    assert requests[1].messages[-1]["content"] == f"Give step 2 of 2.{reminder}"
 
 
 def test_illegal_move_is_scored_against_the_unchanged_state():
@@ -225,7 +237,9 @@ def test_binary_verifier_says_only_that_the_move_was_invalid():
         (2, 1, "accepted"),
     ]
     feedback = [request.messages[-1]["content"] for request in requests[1:]]
-    assert feedback == ["Invalid move. Give step 1 of 2 again."] * 2 + ["Give step 2 of 2."]
+    assert feedback == [f"Invalid move. Give step 1 of 2 again. {REASONING_REMINDER}"] * 2 + [
+        f"Give step 2 of 2. {REASONING_REMINDER}"
+    ]
     assert not any(t["state_revealed"] for t in log["turns"])
 
 
@@ -234,7 +248,7 @@ def test_explanatory_verifier_gives_the_rule_and_the_true_state():
     assert log["success"] is True
     assert requests[1].messages[-1]["content"] == (
         "Invalid move. A must be clear, but B is on it. "
-        f"The current state is {json.dumps(START)}. Give step 1 of 2 again."
+        f"The current state is {json.dumps(START)}. Give step 1 of 2 again. {REASONING_REMINDER}"
     )
     assert "Malformed output" in requests[2].messages[-1]["content"]
     assert [t["state_revealed"] for t in log["turns"]] == [False, True, True, True]

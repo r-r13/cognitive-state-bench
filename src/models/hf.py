@@ -3,8 +3,11 @@
 Needs requirements-gpu.txt. Nothing outside this file imports torch or transformers.
 """
 
+from pathlib import Path
+
 import torch
 import transformers
+from huggingface_hub import HfApi
 from transformers import (
     AutoModelForCausalLM,
     AutoTokenizer,
@@ -21,7 +24,7 @@ PROMPT_DATE = "26 Jul 2024"
 
 
 class HFModel:
-    def __init__(self, name: str, model, tokenizer) -> None:
+    def __init__(self, name: str, model, tokenizer, revision: str | None = None) -> None:
         self.name = name
         self._model = model.eval()
         self._tokenizer = tokenizer
@@ -40,7 +43,7 @@ class HFModel:
             pad_token_id=tokenizer.pad_token_id,
         )
         self.info = {
-            "revision": getattr(model.config, "_commit_hash", None),
+            "revision": revision,
             "dtype": str(model.dtype).removeprefix("torch."),
             "torch": str(torch.__version__),
             "transformers": transformers.__version__,
@@ -52,12 +55,18 @@ class HFModel:
         """Download the model if needed and load it onto the available GPUs."""
         if not torch.cuda.is_available():
             raise RuntimeError(f"{name} needs a GPU; use --model mock without one")
-        tokenizer = AutoTokenizer.from_pretrained(name)
-        model = AutoModelForCausalLM.from_pretrained(name, dtype=torch.float16, device_map="auto")
+        # Look the revision up first, so the log names exactly the files that were loaded.
+        # transformers does not reliably report it afterwards. Local folders have none.
+        revision = None if Path(name).is_dir() else HfApi().model_info(name).sha
+        pinned = {"revision": revision} if revision else {}
+        tokenizer = AutoTokenizer.from_pretrained(name, **pinned)
+        model = AutoModelForCausalLM.from_pretrained(
+            name, dtype=torch.float16, device_map="auto", **pinned
+        )
         # Weights that do not fit are left on the CPU or disk, which is far too slow to use.
         if any(parameter.device.type != "cuda" for parameter in model.parameters()):
             raise RuntimeError(f"{name} does not fit on the GPU; on Kaggle, choose GPU T4 x2")
-        return cls(name, model, tokenizer)
+        return cls(name, model, tokenizer, revision)
 
     def generate(self, requests: list[Request]) -> list[Generation]:
         limits = {(request.temperature, request.max_new_tokens) for request in requests}

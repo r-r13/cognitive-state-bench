@@ -81,6 +81,8 @@ Reasons are in `docs/worklog.md`.
 - Every LLM condition samples at temperature 0.7 with fixed seeds.
 - All CoT conditions share the same first prompt, which does not mention a verifier. They differ
   only in the feedback after a rejected move.
+- Every CoT turn repeats a reminder to reason in words first and give one JSON object for the current
+  step only. In the first pilot, Qwen skipped the reasoning in 54 of 60 Blocksworld `cot` turns.
 - Real models use temperature alone. Their published defaults are turned off: Qwen's repetition
   penalty of 1.05 would punish repeating block names and cells, and top-p/top-k differ by model.
 - Each request in a batch is sampled with its own seed, so batching does not change the draws. Small
@@ -120,7 +122,9 @@ Reasons are in `docs/worklog.md`.
 **Logging**
 - `action_logprob` is the total log-probability of the action's `action_tokens` tokens at temperature 1.
   In CoT conditions it is conditional on the reasoning before it.
-- `model_info` records the model revision, precision, library versions and GPUs for every result.
+- The model revision is looked up on Hugging Face before loading, and the weights and tokenizer are
+  pinned to it. `model_info` records that revision, precision, library versions and GPUs for every
+  result.
 - Append to `results/<run_name>.jsonl` after every task (flush + fsync).
 - On restart, skip completed `(task_id, condition, model)`, and tolerate a half-written last line.
 - One log holds one set of settings (seed, temperature, token limits). The runner refuses to mix them.
