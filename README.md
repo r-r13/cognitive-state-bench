@@ -118,7 +118,7 @@ setup and are too few to support conclusions.
 | `cot` | 1 of 10 | 0 of 10 |
 | `verifier_binary` | 1 of 10 | 1 of 10 |
 
-Qwen gave a confidence of 1 on almost every move, even though most of its moves or states were wrong.
+Qwen gave a confidence of 1 on almost every move, even though most of its moves or states were wrong. Across the 60 runs in this pilot, Qwen gave a confidence of 1 on 334 of 346 moves, including retries. Only 22 of those 334 were fully correct, meaning the move was legal and the reported state was right. The log is `results/pilot_qwen2.jsonl`.
 
 ## Project layout
 
