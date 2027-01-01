@@ -81,6 +81,13 @@ def summarize(records: list[dict]) -> dict:
         "malformed": rate(turn["outcome"] == "malformed" for turn in turns),
         # Once the verifier has shown the true state, the model can copy it.
         "state_match": rate(t["state_match"] for t in turns if not t["state_revealed"]),
+        # An illegal move leaves the true state unchanged, so a model that believes its move
+        # happened is marked wrong. Legal moves alone show tracking without that effect.
+        "state_match_legal": rate(
+            t["state_match"]
+            for t in turns
+            if t["outcome"] == "accepted" and not t["state_revealed"]
+        ),
         "state_match_revealed": rate(t["state_match"] for t in turns if t["state_revealed"]),
         "output_tokens": mean(record["output_tokens"] for record in records),
         "prompt_tokens": mean(record["prompt_tokens"] for record in records),
@@ -99,6 +106,26 @@ def state_match_by_step(records: Iterable[dict]) -> dict[int, float]:
         if not turn["state_revealed"]:
             by_step.setdefault(turn["step"], []).append(turn["state_match"])
     return {step: rate(matches) for step, matches in sorted(by_step.items())}
+
+
+def state_match_before_errors(records: Iterable[dict]) -> dict[int, tuple[int, int]]:
+    """(matches, turns) at each step, for trajectories with no failed attempt so far.
+
+    Until its first illegal or malformed reply, a model has played every move it believes it
+    played, so a wrong state is a tracking error. Fewer trajectories remain at each step, and
+    they are the ones that went well. Use records with a single k.
+    """
+    by_step = {}
+    for record in records:
+        if record["condition"] == "bfs":
+            continue
+        for trajectory in record["trajectories"]:
+            for turn in trajectory["turns"]:
+                if turn["outcome"] != "accepted":
+                    break
+                matches, total = by_step.get(turn["step"], (0, 0))
+                by_step[turn["step"]] = (matches + turn["state_match"], total + 1)
+    return dict(sorted(by_step.items()))
 
 
 def h50(success_by_k: dict[int, float]) -> int | None:

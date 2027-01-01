@@ -16,6 +16,7 @@ from src.metrics.core import (
     mean,
     paired_success,
     rate,
+    state_match_before_errors,
     state_match_by_step,
     summarize,
     written_confidence,
@@ -79,6 +80,7 @@ def _env_report(env: str, records: list[dict]) -> str:
                     percent(s["legal"]),
                     percent(s["malformed"]),
                     percent(s["state_match"]),
+                    percent(s["state_match_legal"]),
                     percent(s["state_match_revealed"]),
                     number(s["output_tokens"]),
                     number(s["seconds"], 1),
@@ -91,7 +93,7 @@ def _env_report(env: str, records: list[dict]) -> str:
         "fails, so its rates cover only the steps it reached.",
         table(
             ["k", "Condition", "Tasks", "Success", "Legal", "Malformed", "State match"]
-            + ["After reveal", "Output tokens", "Seconds"],
+            + ["State match (legal)", "After reveal", "Output tokens", "Seconds"],
             headline,
         ),
     ]
@@ -138,6 +140,19 @@ def _env_report(env: str, records: list[dict]) -> str:
         ),
     ]
 
+    clean = {c: state_match_before_errors(groups[c, longest]) for c in llm_conditions}
+    parts += [
+        f"The same for k={longest}, counting only attempts with no illegal or malformed reply so "
+        "far. The number of attempts left is in brackets.",
+        table(
+            ["Condition", *range(1, longest + 1)],
+            [
+                [c, *(_share(clean[c].get(step)) for step in range(1, longest + 1))]
+                for c in llm_conditions
+            ],
+        ),
+    ]
+
     if "cot" in llm_conditions and len(llm_conditions) > 1:
         rows = []
         for condition in llm_conditions:
@@ -152,6 +167,10 @@ def _env_report(env: str, records: list[dict]) -> str:
             table(["Condition", "Tasks", "Only cot", "Only this one", "p"], rows),
         ]
     return "\n\n".join(parts)
+
+
+def _share(counts: tuple[int, int] | None) -> str:
+    return "-" if counts is None else f"{percent(counts[0] / counts[1])} ({counts[1]})"
 
 
 def main(argv: list[str] | None = None) -> None:

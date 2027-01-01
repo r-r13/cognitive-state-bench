@@ -14,6 +14,7 @@ from src.metrics.core import (
     load_results,
     paired_success,
     reliability_bins,
+    state_match_before_errors,
     state_match_by_step,
     summarize,
     wilson_interval,
@@ -114,6 +115,30 @@ def test_state_match_by_step():
         record([turn(1), turn(2)], "b"),
     ]
     assert state_match_by_step(records) == {1: 1.0, 2: 0.5}
+
+
+def test_state_match_on_legal_moves_only():
+    turns = [
+        turn(1),
+        turn(2, match=False),
+        turn(3, outcome="illegal", match=False),
+        turn(4, outcome="malformed", match=False),
+        turn(5, revealed=True),
+    ]
+    summary = summarize([record(turns)])
+    assert summary["state_match"] == 1 / 4
+    assert summary["state_match_legal"] == 1 / 2
+
+
+def test_state_match_before_errors_stops_at_the_first_failed_attempt():
+    records = [
+        record([turn(1), turn(2, match=False), turn(3)], "a"),
+        record([turn(1), turn(2, outcome="illegal", match=False), turn(3)], "b"),
+        # A retry does not bring a trajectory back.
+        record([turn(1, outcome="malformed", match=False), turn(1, 2), turn(2)], "c"),
+        record([{"step": 1, "action": "up"}], "d", condition="bfs"),
+    ]
+    assert state_match_before_errors(records) == {1: (2, 2), 2: (0, 1), 3: (1, 1)}
 
 
 def test_wilson_interval_matches_published_values():

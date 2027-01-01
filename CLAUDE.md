@@ -114,6 +114,9 @@ Reasons are in `docs/worklog.md`.
 - State-match and legal-move rate are headline metrics alongside success.
 - Score state-match on first attempts. In `verifier_explanatory`, separate steps that come after the
   true state was revealed.
+- State-match mixes tracking with legality: an illegal move leaves the true state unchanged, so a model
+  that believes its move happened is marked wrong. Also report state-match on legal moves only, and by
+  step before the first failed attempt. Few attempts reach the later steps, so give the counts.
 - Malformed output counts as a failed attempt and is logged separately from illegal moves.
 - H50 is the shortest tested k with success below 50%.
 - Calibration uses first attempts from before any reveal. Correct means a legal move and a correct
